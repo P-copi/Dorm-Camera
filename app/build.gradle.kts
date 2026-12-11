@@ -13,8 +13,8 @@ android {
         applicationId = "com.pcopi.dormcamera"
         minSdk = 26
         targetSdk = 35
-        versionCode = 159
-        versionName = "0.2.59"
+        versionCode = 160
+        versionName = "0.2.60"
     }
 
     signingConfigs {
