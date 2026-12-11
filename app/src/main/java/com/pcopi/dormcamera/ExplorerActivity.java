@@ -960,7 +960,101 @@ public class ExplorerActivity extends AppCompatActivity {
         popup.show();
     }
 
+    private static final int REQ_SHARE_MEDIA_LOCATION = 2060;
+    private MediaItem pendingGpsShareItem;
+    private boolean pendingGpsShareQr;
+
     private void shareSelected() {
+        if (selected.isEmpty()) return;
+        if (selected.size() != 1) {
+            shareSelectedFiles();
+            return;
+        }
+        MediaItem found = null;
+        for (MediaItem item : items) {
+            if (selected.contains(item.uri) && !item.video) { found = item; break; }
+        }
+        if (found == null) { shareSelectedFiles(); return; }
+        final MediaItem photo = found;
+        new AlertDialog.Builder(this)
+                .setTitle("แชร์ภาพ")
+                .setItems(new String[]{"แชร์ภาพตามปกติ", "📷 ส่งภาพ + QR นำทาง",
+                        "📍 ส่งพิกัดแยก / Google Maps"}, (dialog, which) -> {
+                    if (which == 0) shareSelectedFiles();
+                    else requestGpsShare(photo, which == 1);
+                })
+                .setNegativeButton("ยกเลิก", null)
+                .show();
+    }
+
+    private void requestGpsShare(MediaItem photo, boolean qr) {
+        new AlertDialog.Builder(this)
+                .setTitle(qr ? "ส่งภาพพร้อม QR นำทาง" : "ส่งพิกัดแยก")
+                .setMessage("ใช้พิกัด GPS จากภาพที่เลือกเท่านั้น ผู้รับจะเห็นตำแหน่งถ่ายภาพ "
+                        + "ไฟล์ต้นฉบับจะไม่ถูกแก้ไข")
+                .setPositiveButton("ดำเนินการ", (d, w) -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                            && ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_MEDIA_LOCATION)
+                            != PackageManager.PERMISSION_GRANTED) {
+                        pendingGpsShareItem = photo;
+                        pendingGpsShareQr = qr;
+                        ActivityCompat.requestPermissions(this,
+                                new String[]{Manifest.permission.ACCESS_MEDIA_LOCATION}, REQ_SHARE_MEDIA_LOCATION);
+                    } else prepareGpsShare(photo, qr);
+                })
+                .setNegativeButton("ยกเลิก", null)
+                .show();
+    }
+
+    private double[] readShareGps(Uri uri) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                && ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_MEDIA_LOCATION)
+                == PackageManager.PERMISSION_GRANTED) {
+            try (InputStream in = getContentResolver().openInputStream(MediaStore.setRequireOriginal(uri))) {
+                if (in != null) {
+                    double[] ll = new androidx.exifinterface.media.ExifInterface(in).getLatLong();
+                    if (ll != null) return ll;
+                }
+            } catch (Exception ignored) { }
+        }
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            return in == null ? null : new androidx.exifinterface.media.ExifInterface(in).getLatLong();
+        } catch (Exception ignored) { return null; }
+    }
+
+    private void prepareGpsShare(MediaItem photo, boolean qr) {
+        Toast.makeText(this, "กำลังอ่าน GPS จากภาพ...", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            try {
+                double[] ll = readShareGps(photo.uri);
+                if (ll == null || ll.length < 2 || !SmartGpsLink.valid(ll[0], ll[1]))
+                    throw new java.io.IOException("ภาพนี้ไม่มี GPS ที่อ่านได้ กรุณาตรวจสิทธิ์เข้าถึงตำแหน่งภาพ");
+                Intent share = new Intent(Intent.ACTION_SEND);
+                if (qr) {
+                    Uri clean = ShareImageSanitizer.createGpsFreeShareUri(this, photo.uri, photo.name);
+                    Uri card = MapPhotoCard.create(this, clean, photo.name, ll[0], ll[1]);
+                    share.setType("image/jpeg");
+                    share.putExtra(Intent.EXTRA_STREAM, card);
+                    share.setClipData(android.content.ClipData.newUri(getContentResolver(), "DormCamera_MapQR", card));
+                    share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                } else {
+                    share.setType("text/plain");
+                    share.putExtra(Intent.EXTRA_TEXT, SmartGpsLink.shareText(photo.name, ll[0], ll[1]));
+                }
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed())
+                        startActivity(Intent.createChooser(share, qr ? "ส่งภาพพร้อม QR" : "ส่งพิกัด Google Maps"));
+                });
+            } catch (Exception | OutOfMemoryError e) {
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed())
+                        Toast.makeText(this, "แชร์ไม่สำเร็จ: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                });
+            }
+        }, "explorer-gps-share").start();
+    }
+
+    private void shareSelectedFiles() {
         if (selected.isEmpty()) return;
         ArrayList<Uri> uris = new ArrayList<>(selected);
         Intent intent = new Intent(Intent.ACTION_SEND_MULTIPLE);
@@ -1441,6 +1535,14 @@ public class ExplorerActivity extends AppCompatActivity {
             @NonNull int[] grantResults
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_SHARE_MEDIA_LOCATION) {
+            MediaItem photo = pendingGpsShareItem;
+            pendingGpsShareItem = null;
+            if (photo != null && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED)
+                prepareGpsShare(photo, pendingGpsShareQr);
+            else Toast.makeText(this, "ต้องอนุญาตอ่านตำแหน่งจากภาพเพื่อแชร์ GPS", Toast.LENGTH_LONG).show();
+            return;
+        }
         if (requestCode == REQ_LEGACY_READ) {
             if (hasLegacyReadPermission()) { showFolderGallery(); scanAndRefreshMedia(); }
             else Toast.makeText(this, "ต้องอนุญาตสิทธิ์อ่านไฟล์เพื่อใช้ Explorer", Toast.LENGTH_LONG).show();
