@@ -962,7 +962,7 @@ public class ExplorerActivity extends AppCompatActivity {
 
     private static final int REQ_SHARE_MEDIA_LOCATION = 2060;
     private MediaItem pendingGpsShareItem;
-    private boolean pendingGpsShareQr;
+    private int pendingGpsShareMode;
 
     private void shareSelected() {
         if (selected.isEmpty()) return;
@@ -979,17 +979,17 @@ public class ExplorerActivity extends AppCompatActivity {
         new AlertDialog.Builder(this)
                 .setTitle("แชร์ภาพ")
                 .setItems(new String[]{"แชร์ภาพตามปกติ", "📷 ส่งภาพ + QR นำทาง",
-                        "📍 ส่งพิกัดแยก / Google Maps"}, (dialog, which) -> {
+                        "📍 ส่งพิกัดแยก / Google Maps", "คัดลอกพิกัด + ลิงก์ Google Maps"}, (dialog, which) -> {
                     if (which == 0) shareSelectedFiles();
-                    else requestGpsShare(photo, which == 1);
+                    else requestGpsShare(photo, which);
                 })
                 .setNegativeButton("ยกเลิก", null)
                 .show();
     }
 
-    private void requestGpsShare(MediaItem photo, boolean qr) {
+    private void requestGpsShare(MediaItem photo, int mode) {
         new AlertDialog.Builder(this)
-                .setTitle(qr ? "ส่งภาพพร้อม QR นำทาง" : "ส่งพิกัดแยก")
+                .setTitle(mode == 1 ? "ส่งภาพพร้อม QR นำทาง" : mode == 3 ? "คัดลอกพิกัด" : "ส่งพิกัดแยก")
                 .setMessage("ใช้พิกัด GPS จากภาพที่เลือกเท่านั้น ผู้รับจะเห็นตำแหน่งถ่ายภาพ "
                         + "ไฟล์ต้นฉบับจะไม่ถูกแก้ไข")
                 .setPositiveButton("ดำเนินการ", (d, w) -> {
@@ -997,10 +997,10 @@ public class ExplorerActivity extends AppCompatActivity {
                             && ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_MEDIA_LOCATION)
                             != PackageManager.PERMISSION_GRANTED) {
                         pendingGpsShareItem = photo;
-                        pendingGpsShareQr = qr;
+                        pendingGpsShareMode = mode;
                         ActivityCompat.requestPermissions(this,
                                 new String[]{Manifest.permission.ACCESS_MEDIA_LOCATION}, REQ_SHARE_MEDIA_LOCATION);
-                    } else prepareGpsShare(photo, qr);
+                    } else prepareGpsShare(photo, mode);
                 })
                 .setNegativeButton("ยกเลิก", null)
                 .show();
@@ -1022,13 +1022,29 @@ public class ExplorerActivity extends AppCompatActivity {
         } catch (Exception ignored) { return null; }
     }
 
-    private void prepareGpsShare(MediaItem photo, boolean qr) {
+    private void prepareGpsShare(MediaItem photo, int mode) {
+        final boolean qr = mode == 1;
         Toast.makeText(this, "กำลังอ่าน GPS จากภาพ...", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
             try {
                 double[] ll = readShareGps(photo.uri);
                 if (ll == null || ll.length < 2 || !SmartGpsLink.valid(ll[0], ll[1]))
                     throw new java.io.IOException("ภาพนี้ไม่มี GPS ที่อ่านได้ กรุณาตรวจสิทธิ์เข้าถึงตำแหน่งภาพ");
+                if (mode == 3) {
+                    String message = SmartGpsLink.shareText(photo.name, ll[0], ll[1]);
+                    runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        android.content.ClipboardManager clipboard = (android.content.ClipboardManager)
+                                getSystemService(CLIPBOARD_SERVICE);
+                        if (clipboard == null) {
+                            Toast.makeText(this, "คัดลอกไม่สำเร็จ", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("GPS / Google Maps", message));
+                        Toast.makeText(this, "คัดลอกแล้ว เปิด LINE แล้ววางได้เลย", Toast.LENGTH_LONG).show();
+                    });
+                    return;
+                }
                 Intent share = new Intent(Intent.ACTION_SEND);
                 if (qr) {
                     Uri clean = ShareImageSanitizer.createGpsFreeShareUri(this, photo.uri, photo.name);
@@ -1539,7 +1555,7 @@ public class ExplorerActivity extends AppCompatActivity {
             MediaItem photo = pendingGpsShareItem;
             pendingGpsShareItem = null;
             if (photo != null && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED)
-                prepareGpsShare(photo, pendingGpsShareQr);
+                prepareGpsShare(photo, pendingGpsShareMode);
             else Toast.makeText(this, "ต้องอนุญาตอ่านตำแหน่งจากภาพเพื่อแชร์ GPS", Toast.LENGTH_LONG).show();
             return;
         }
