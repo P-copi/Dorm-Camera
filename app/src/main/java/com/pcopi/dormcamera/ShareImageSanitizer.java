@@ -51,7 +51,7 @@ public final class ShareImageSanitizer {
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inPreferredConfig = Bitmap.Config.ARGB_8888;
         options.inSampleSize = 1;
-        while (Math.max(bounds.outWidth, bounds.outHeight) / options.inSampleSize > 3000) {
+        while (Math.max(bounds.outWidth, bounds.outHeight) / options.inSampleSize > 4096) {
             options.inSampleSize *= 2;
         }
 
@@ -86,7 +86,7 @@ public final class ShareImageSanitizer {
             }
 
             try (FileOutputStream out = new FileOutputStream(output)) {
-                if (!picture.compress(Bitmap.CompressFormat.JPEG, 94, out)) {
+                if (!picture.compress(Bitmap.CompressFormat.JPEG, 98, out)) {
                     throw new IOException("เข้ารหัสภาพ JPG ไม่สำเร็จ");
                 }
                 out.flush();
