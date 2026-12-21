@@ -35,7 +35,7 @@ public final class MapPhotoCard {
         if (bounds.outWidth < 1 || bounds.outHeight < 1) throw new IOException("อ่านภาพไม่ได้");
         BitmapFactory.Options opts = new BitmapFactory.Options();
         opts.inSampleSize = 1;
-        while (Math.max(bounds.outWidth, bounds.outHeight) / opts.inSampleSize > 1600)
+        while (Math.max(bounds.outWidth, bounds.outHeight) / opts.inSampleSize > 4096)
             opts.inSampleSize *= 2;
         Bitmap photo;
         try (InputStream in = context.getContentResolver().openInputStream(source)) {
@@ -88,7 +88,7 @@ public final class MapPhotoCard {
             if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("สร้างพื้นที่แชร์ไม่ได้");
             File file = new File(dir, "DormCamera_MapQR_" + System.nanoTime() + ".jpg");
             try (FileOutputStream out = new FileOutputStream(file)) {
-                if (!output.compress(Bitmap.CompressFormat.JPEG, 96, out))
+                if (!output.compress(Bitmap.CompressFormat.JPEG, 98, out))
                     throw new IOException("สร้าง JPEG ไม่สำเร็จ");
             }
             if (file.length() < 100) throw new IOException("ไฟล์ภาพไม่สมบูรณ์");
